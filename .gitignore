@@ -7,3 +7,4 @@ node_modules/
 .idea/
 android/keystore/
 android/keystore.properties
+node_modules

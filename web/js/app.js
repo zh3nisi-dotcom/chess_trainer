@@ -9,10 +9,16 @@
   const DEF = {
     level: 3, rating: 1300, games: 0, hist: [], solved: {}, days: {},
     goal: { p: 10, o: 2 }, lines: {}, themes: {}, lessons: {}, rushBest: 0,
-    theme: 'green', sound: true, onboarded: false, bestStreak: 0, daily: {}
+    theme: 'green', sound: true, onboarded: false, bestStreak: 0, daily: {},
+    mist: {}, ideasSeen: {}, spar: { n: 0, w: 0, d: 0, l: 0, byOp: {} }, sparElo: 0
   };
   let S;
-  try { S = Object.assign({}, DEF, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = Object.assign({}, DEF); }
+  const fresh = () => JSON.parse(JSON.stringify(DEF));
+  // Перенос прогресса из версии 1.0 (там данные хранились по адресу file://)
+  try {
+    if (!localStorage.getItem(KEY) && window.AndroidLegacy) { const old = window.AndroidLegacy.get(); if (old) localStorage.setItem(KEY, old); }
+  } catch (e) {}
+  try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = fresh(); }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
   const pad = n => String(n).padStart(2, '0');
@@ -118,7 +124,7 @@
   document.querySelectorAll('#tabbar button').forEach(b => b.onclick = () => tab(b.dataset.tab));
 
   // ---------- Задачи: данные ----------
-  const P = window.PUZZLES.map(a => ({ id: a[0], fen: a[1], moves: a[2].split(' '), rating: a[3], themes: a[4] ? a[4].split(' ') : [] }));
+  const P = window.PUZZLES.map(a => ({ id: a[0], fen: a[1], moves: a[2].split(' '), rating: a[3], themes: a[4] ? a[4].split(' ') : [], op: a[5] || '' }));
   const PBYID = {}; P.forEach(p => PBYID[p.id] = p);
   const RANGES = [
     { id: 'r1', name: 'Новичок', min: 0, max: 800, icon: '🌱' },
@@ -395,6 +401,8 @@
         <div class="card-sub">${due.length ? 'Вариантов к повторению: ' + due.length : 'Нет вариантов к повторению'}</div></div><span class="chev">›</span></div>
       ${newLine ? `<div class="list-item" id="hNew"><div class="list-icon">${ico(newLine.o.icon)}</div><div class="grow"><div class="card-title">Новый вариант</div>
         <div class="card-sub">${newLine.o.name}: ${newLine.l.name}</div></div><span class="chev">›</span></div>` : ''}
+      <div class="list-item" id="hSpar"><div class="list-icon">♟️</div><div class="grow"><div class="card-title">Партия с компьютером</div>
+        <div class="card-sub">Закрепите дебют на практике${S.spar.n ? ' · сыграно ' + S.spar.n : ''}</div></div><span class="chev">›</span></div>
       <h3>Тактика</h3>
       <div class="list-item" id="hLesson"><div class="list-icon">${nextLesson.icon}</div><div class="grow"><div class="card-title">${nextLesson.name}</div>
         <div class="card-sub">Следующий урок · теория и 10 задач</div></div><span class="chev">›</span></div>
@@ -405,6 +413,7 @@
     $('#hDue').onclick = () => { if (due.length) go('train', { queue: due }); else tab('openings'); };
     if (newLine) $('#hNew').onclick = () => go('study', { key: newLine.key });
     $('#hLesson').onclick = () => go('lesson', { id: nextLesson.id });
+    $('#hSpar').onclick = () => go('spar', {});
   };
 
   VIEWS.daily = function () {
@@ -524,6 +533,15 @@
     view.appendChild(el);
     el.querySelectorAll('#of button').forEach(b => { b.classList.toggle('on', +b.dataset.v === opFilter); b.onclick = () => { opFilter = +b.dataset.v; replace('openings'); }; });
     const list = $('#olist', el);
+    const pm = mistList('principles'), pdone = pm.filter(m => S.mist[m.key] === 1).length;
+    const pc = h(`<div class="list-item"><div class="list-icon">🧭</div><div class="grow"><div class="card-title">Дебютные принципы</div>
+      <div class="card-sub">Главные правила и ошибки разрядников · разобрано ${pdone}/${pm.length}</div></div><span class="chev">›</span></div>`);
+    pc.onclick = () => go('ideas', { id: 'principles' });
+    list.appendChild(pc);
+    const sp = h(`<div class="list-item"><div class="list-icon">♟️</div><div class="grow"><div class="card-title">Партия с компьютером</div>
+      <div class="card-sub">Разыграйте свой дебют против Stockfish (≈1000–2000) и получите разбор</div></div><span class="chev">›</span></div>`);
+    sp.onclick = () => go('spar', {});
+    list.appendChild(sp);
     const groups = [['w', 'За белых'], ['b', 'За чёрных']];
     const due = dueLines();
     for (const [side, name] of groups) {
@@ -540,29 +558,43 @@
     const learned = o.lines.filter((l, i) => lineState(o.id + ':' + i).box >= 3).length;
     const started = o.lines.filter((l, i) => lineState(o.id + ':' + i).reps > 0).length;
     const d = due.filter(k => k.startsWith(o.id + ':')).length;
+    const cp = courseProgress(o);
     const it = h(`<div class="list-item"><div class="list-icon">${ico(o.icon)}</div><div class="grow">
       <div class="card-title">${o.name}<span class="lvl-pill ${o.level === 2 ? 'l2' : ''}">${o.level} р.</span>${d ? `<span class="badge y">${d}</span>` : ''}</div>
-      <div class="card-sub">${o.eco} · ${n} вариант${n > 4 ? 'ов' : 'а'} · начато ${started}</div>
-      <div class="bar" style="margin-top:7px"><i style="width:${learned / n * 100}%"></i></div></div><span class="chev">›</span></div>`);
+      <div class="card-sub">${o.eco} · ${n} вариант${n > 4 ? 'ов' : 'а'} · курс ${Math.round(cp.pct * 100)}%</div>
+      <div class="bar" style="margin-top:7px"><i style="width:${cp.pct * 100}%"></i></div></div><span class="chev">›</span></div>`);
     it.onclick = () => go('opening', { id: o.id });
     return it;
   }
   VIEWS.opening = function (a) {
     const o = OP.find(x => x.id === a.id);
     setTitle(o.name);
-    const el = h(`<div><div class="card"><div class="card-title">${o.name}<span class="lvl-pill ${o.level === 2 ? 'l2' : ''}">${o.level} разряд</span></div>
+    const cp = courseProgress(o);
+    const lvlNote = o.level === S.level ? 'для вашего уровня' : (o.level === 2 ? 'следующий шаг после 3 разряда' : 'базовый дебют');
+    const el = h(`<div><div class="card"><div class="row"><div class="grow"><div class="card-title">${o.name}<span class="lvl-pill ${o.level === 2 ? 'l2' : ''}">${o.level} разряд</span></div>
+      <div class="card-sub">${o.eco} · ${o.side === 'w' ? 'за белых' : 'за чёрных'} · ${lvlNote}</div></div>
+      <div class="ring" style="width:56px;height:56px">${ringSVG(cp.pct, 56, 6)}<div class="val" style="font-size:13px">${Math.round(cp.pct * 100)}%</div></div></div>
       <p class="muted" style="margin:8px 0 0">${o.desc}</p></div>
+      <h3>Курс</h3><div id="steps"></div>
       <button class="btn" id="trAll">▶ Тренировать все варианты</button>
       <h3>Варианты</h3><div id="ll"></div></div>`);
     view.appendChild(el);
+    const steps = $('#steps', el);
+    cp.steps.forEach((st, i) => {
+      const it = h(`<div class="list-item step ${st.done ? 'done' : ''}"><div class="list-icon">${st.done ? '✅' : st.icon}</div><div class="grow">
+        <div class="card-title" style="font-size:15px">${i + 1}. ${st.name}</div><div class="card-sub">${st.sub}</div></div><span class="chev">›</span></div>`);
+      it.onclick = st.go;
+      steps.appendChild(it);
+    });
     const ll = $('#ll', el);
     o.lines.forEach((l, i) => {
       const pl = parseLine(o, i), st = lineState(pl.key);
       const it = h(`<div class="card"><div class="row"><div class="grow"><div class="card-title" style="font-size:15px">${l.name} ${lineBadge(st)}</div>
         <div class="card-sub">За ${pl.side === 'w' ? 'белых' : 'чёрных'} · ${Math.ceil(pl.moves.length / 2)} ходов${st.reps ? ' · повторений: ' + st.reps : ''}</div></div></div>
-        <div class="btns" style="margin-top:10px"><button class="btn gray sm" data-a="s">📖 Изучить</button><button class="btn sm" data-a="t">🎯 Тренировать</button></div></div>`);
+        <div class="btns" style="margin-top:10px"><button class="btn gray sm" data-a="s">📖 Изучить</button><button class="btn sm" data-a="t">🎯 Тренировать</button>${o.id !== 'traps' ? '<button class="btn gray sm" data-a="p" style="flex:.6">♟️</button>' : ''}</div></div>`);
       it.querySelector('[data-a=s]').onclick = () => go('study', { key: pl.key });
       it.querySelector('[data-a=t]').onclick = () => go('train', { queue: [pl.key] });
+      const pb = it.querySelector('[data-a=p]'); if (pb) pb.onclick = () => go('spar', { id: o.id, from: pl.key });
       ll.appendChild(it);
     });
     $('#trAll', el).onclick = () => go('train', { queue: o.lines.map((l, i) => o.id + ':' + i) });
@@ -700,6 +732,384 @@
     start();
   };
 
+  // ---------- Курс дебюта: идеи, ошибки, задачи, практика ----------
+  const MIST = window.MISTAKES || {}, IDEAS = window.IDEAS || {};
+  function mistList(id) {
+    const arr = (MIST[id] || []).map((m, i) => Object.assign({ key: id + ':' + i }, m));
+    return arr.sort((a, b) => (a.lvl === S.level ? 0 : 1) - (b.lvl === S.level ? 0 : 1) || b.lvl - a.lvl);
+  }
+  const opPuzzles = id => P.filter(p => p.op === id);
+  function courseProgress(o) {
+    const n = o.lines.length;
+    const learned = o.lines.filter((l, i) => lineState(o.id + ':' + i).box >= 2).length;
+    const ms = mistList(o.id), mDone = ms.filter(m => S.mist[m.key] === 1).length;
+    const pz = opPuzzles(o.id), pDone = pz.filter(p => S.solved[p.id] === 1).length, pNeed = Math.min(10, pz.length);
+    const games = (S.spar.byOp[o.id] || 0);
+    const steps = [
+      { icon: '💡', name: 'Идеи, планы и частые ошибки', sub: 'Что важно в этом дебюте на вашем уровне', done: !!S.ideasSeen[o.id], go: () => go('ideas', { id: o.id }), w: 1 },
+      { icon: '📖', name: 'Выучить варианты', sub: `Закреплено ${learned} из ${n} (2+ повторения без ошибок)`, done: learned >= n, go: () => go('train', { queue: o.lines.map((l, i) => o.id + ':' + i) }), w: learned / n },
+    ];
+    if (ms.length) steps.push({ icon: '⚠️', name: 'Разбор типичных ошибок', sub: `Решено ${mDone} из ${ms.length} позиций`, done: mDone >= ms.length, go: () => go('mist', { id: o.id }), w: mDone / ms.length });
+    if (pz.length) steps.push({ icon: '🧩', name: 'Тактика из партий этим дебютом', sub: `Решено ${Math.min(pDone, pNeed)} из ${pNeed} (всего задач: ${pz.length})`, done: pDone >= pNeed, go: () => go('opPuz', { id: o.id }), w: Math.min(1, pDone / pNeed) });
+    if (o.id !== 'traps') steps.push({ icon: '♟️', name: 'Сыграть с компьютером', sub: games ? `Сыграно партий: ${games} (нужно 3)` : 'Разыграйте дебют и получите разбор партии', done: games >= 3, go: () => go('spar', { id: o.id }), w: Math.min(1, games / 3) });
+    const pct = steps.reduce((t, x) => t + (x.done ? 1 : x.w * 0.9), 0) / steps.length;
+    return { steps, pct };
+  }
+
+  VIEWS.ideas = function (a) {
+    const id = a.id, I = IDEAS[id] || {}, o = OP.find(x => x.id === id);
+    setTitle(o ? o.name : 'Дебютные принципы');
+    S.ideasSeen[id] = 1; save();
+    const lv = S.level;
+    const block = (title, arr, cls) => arr && arr.length ? `<div class="card"><div class="card-title" style="margin-bottom:6px">${title}</div><ul class="ideas ${cls || ''}">${arr.map(x => `<li>${x}</li>`).join('')}</ul></div>` : '';
+    const e3 = block('Частые ошибки — 3 разряд' + (lv === 3 ? ' <span class="badge y">ваш уровень</span>' : ''), I.errors3, 'warn');
+    const e2 = block('Частые ошибки — 2 разряд' + (lv === 2 ? ' <span class="badge y">ваш уровень</span>' : ''), I.errors2, 'warn');
+    const ms = mistList(id);
+    const el = h(`<div>${block('🎯 Главные идеи и планы', I.plan)}${block('🔎 Особенности', I.features)}${lv === 2 ? e2 + e3 : e3 + e2}
+      ${ms.length ? `<button class="btn" id="goM">⚠️ Разобрать ошибки на доске (${ms.length})</button>` : ''}
+      ${o && o.id !== 'traps' ? '<button class="btn gray" id="goT">🎯 Тренировать варианты</button>' : ''}</div>`);
+    view.appendChild(el);
+    if (ms.length) $('#goM', el).onclick = () => go('mist', { id });
+    if (o && o.id !== 'traps') $('#goT', el).onclick = () => go('train', { queue: o.lines.map((l, i) => o.id + ':' + i) });
+  };
+
+  VIEWS.mist = function (a) {
+    const items = mistList(a.id);
+    const o = OP.find(x => x.id === a.id);
+    let qi = Math.max(0, items.findIndex(m => S.mist[m.key] !== 1)); if (qi < 0) qi = 0;
+    view.className = 'flush';
+    setTitle(o ? 'Ошибки: ' + o.name : 'Дебютные принципы');
+    const root = h(`<div class="trainer"><div class="status"><div class="who"></div><div class="grow"><div class="msg"></div><div class="sub"></div></div><div class="chip qn"></div></div></div>`);
+    view.appendChild(root);
+    const status = root.querySelector('.status');
+    const bh = h('<div></div>'); root.appendChild(bh);
+    const board = Board(bh, { onMove });
+    const panel = h('<div class="panel"></div>'); root.appendChild(panel);
+    let m, chess, tries, done;
+    const setS = (k, t, sub) => { status.className = 'status ' + (k || ''); status.querySelector('.msg').innerHTML = t; status.querySelector('.sub').innerHTML = sub || ''; };
+    function load() {
+      m = items[qi]; tries = 0; done = false;
+      chess = new Chess(m.fen);
+      const side = chess.turn();
+      board.setOrientation(side); board.movableColor = side; board.interactive = true;
+      const hist = new Chess(); const pg = m.pgn.split(' '); let last = null;
+      pg.forEach(x => { const mv = hist.move(x); last = [mv.from, mv.to]; });
+      board.setPosition(chess, last);
+      status.querySelector('.who').className = 'who ' + side;
+      status.querySelector('.qn').textContent = (qi + 1) + '/' + items.length;
+      setS('', m.title, `${m.lvl} разряд · ход ${side === 'w' ? 'белых' : 'чёрных'}${S.mist[m.key] === 1 ? ' · решено ✓' : ''}`);
+      const movesTxt = pg.map((x, i) => (i % 2 === 0 ? (i / 2 + 1) + '.' : '') + x).join(' ');
+      panel.innerHTML = `<div class="comment"><div class="small dim" style="margin-bottom:6px">${movesTxt}</div>${m.type === 'punish'
+        ? '<b>Соперник ошибся.</b> Как наказать?' : '<b>Ваш ход.</b> Здесь разрядники часто ошибаются — найдите правильное продолжение.'}</div>`;
+      const row = h('<div class="btns"></div>');
+      const sh = h('<button class="btn gray">👁 Показать ответ</button>'); sh.onclick = () => reveal(false);
+      row.appendChild(sh); panel.appendChild(row);
+    }
+    function sanOf(from, to, promo) { const t = new Chess(m.fen); try { return t.move({ from, to, promotion: promo || 'q' }).san; } catch (e) { return null; } }
+    const norm = x => x.replace(/[+#]/g, '');
+    function onMove(from, to, promo) {
+      if (done) return;
+      const san = sanOf(from, to, promo); if (!san) return;
+      const okSet = [m.good].concat(m.alt || []).map(norm);
+      const t = new Chess(m.fen); const mv = t.move({ from, to, promotion: promo || 'q' });
+      if (okSet.includes(norm(san))) {
+        board.setPosition(t, [mv.from, mv.to]); moveSound(mv); board.mark(mv.to, 'good');
+        if (S.mist[m.key] !== 1 && tries === 0) addXP(8);
+        if (tries === 0) S.mist[m.key] = 1; else if (S.mist[m.key] !== 1) S.mist[m.key] = 0;
+        save(); beep('ok');
+        setS('ok', '✓ ' + san + ' — верно!', norm(san) !== norm(m.good) ? 'Хороший ход. Основной ответ: ' + m.good : 'Отлично!');
+        explain(true);
+      } else if (m.bad && norm(san) === norm(m.bad)) {
+        tries++; beep('bad'); board.shake();
+        board.setPosition(t, [mv.from, mv.to]); board.mark(mv.to, 'bad');
+        if (S.mist[m.key] !== 1) S.mist[m.key] = 0; save();
+        setS('err', '✗ ' + san + ' — это и есть типичная ошибка', 'Посмотрите, почему');
+        explain(false);
+      } else {
+        tries++; beep('bad'); board.shake();
+        board.mark(to, 'bad'); setTimeout(() => { if (!done) { board.marks = {}; board.render(); } }, 600);
+        setS('err', 'Не лучший ход', tries >= 2 ? 'Подсказка: ходит отмеченная фигура' : 'Попробуйте ещё раз');
+        if (tries >= 2) { const g = new Chess(m.fen).move(m.good); board.mark(g.from, 'hint'); }
+      }
+    }
+    function reveal() {
+      if (done) return;
+      if (S.mist[m.key] !== 1) { S.mist[m.key] = 0; save(); }
+      const t = new Chess(m.fen); const g = t.move(m.good);
+      board.setPosition(t, [g.from, g.to], true); board.arrow(g.from, g.to, 'green');
+      setS('', 'Правильный ход: ' + g.san, 'Разберите объяснение');
+      explain(false);
+    }
+    function explain(ok) {
+      done = true; board.interactive = false;
+      const c = new Chess(m.fen); const g = c.move(m.good);
+      if (!ok) board.arrow(g.from, g.to, 'green');
+      panel.innerHTML = `<div class="comment"><b>${m.type === 'punish' ? 'Как наказать' : 'Типичная ошибка'}${m.bad ? ': ' + m.bad : ''}</b><br>${m.why}<div class="small dim" style="margin-top:6px">Правильно: <b>${m.good}</b>${(m.alt || []).length ? ' (также ' + m.alt.join(', ') + ')' : ''} · проверено Stockfish</div></div>`;
+      const row = h('<div class="btns"></div>');
+      const again = h('<button class="btn gray">↺ Заново</button>'); again.onclick = load;
+      const last = qi >= items.length - 1;
+      const nx = h(`<button class="btn">${last ? 'Готово' : 'Далее →'}</button>`);
+      nx.onclick = () => { if (last) { checkGoal(); back(); } else { qi++; load(); } };
+      row.appendChild(again); row.appendChild(nx); panel.appendChild(row);
+    }
+    load();
+  };
+
+  VIEWS.opPuz = function (a) {
+    const o = OP.find(x => x.id === a.id); const pool = opPuzzles(a.id);
+    const pref = pool.filter(p => (new Chess(p.fen).turn() === 'w' ? 'b' : 'w') === o.side);
+    const seen = {};
+    puzzleScreen({ title: 'Тактика: ' + o.name, next: () => {
+      const use = pref.filter(p => !S.solved[p.id] && !seen[p.id]).length ? pref : pool;
+      const q = pickNear(use, S.rating, seen); seen[q.id] = 1; return q;
+    } });
+  };
+
+  // ---------- Партия с компьютером ----------
+  const STRENGTH = [[1000, 'Новичок ≈1000'], [1350, '3 разряд ≈1350'], [1550, '2 разряд ≈1550'], [1750, '1 разряд ≈1750'], [2000, 'КМС ≈2000']];
+  VIEWS.spar = function (a) {
+    setTitle('Партия с компьютером');
+    const ops = OP.filter(o => o.id !== 'traps');
+    let opId = a.id || (suggestNewLine() || { o: ops[0] }).o.id;
+    if (!ops.find(o => o.id === opId)) opId = ops[0].id;
+    let elo = S.sparElo || (S.level === 2 ? 1550 : 1350), from = a.from || '';
+    const el = h(`<div>
+      <div class="card"><div class="card-title">♟️ Закрепление дебюта на практике</div>
+      <p class="muted small" style="margin:6px 0 0">Компьютер разыгрывает с вами ваш репертуар, выбирая разные варианты. Если вы отклонитесь от теории — увидите правильный ход. После дебюта он играет в силу выбранного уровня, а в конце — разбор партии с ошибками.</p></div>
+      <div class="opt-label">Дебют</div><div class="opgrid" id="sOp"></div>
+      <div class="opt-label">Начать</div><div class="seg" id="sFrom"></div>
+      <div class="opt-label">Сила соперника</div><div class="seg wrap" id="sElo">${STRENGTH.map(([v, t]) => `<button data-v="${v}" class="${v === elo ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <button class="btn" id="sGo" style="margin-top:14px">Играть</button>
+      <p class="small dim" style="text-align:center">Сыграно: ${S.spar.n} · победы ${S.spar.w} · ничьи ${S.spar.d} · поражения ${S.spar.l}</p></div>`);
+    view.appendChild(el);
+    function drawOps() {
+      const g = $('#sOp', el); g.innerHTML = '';
+      ops.forEach(o => { const b = h(`<button class="${o.id === opId ? 'on' : ''}"><span>${o.name}</span><small>${o.side === 'w' ? 'белыми' : 'чёрными'}</small></button>`); b.onclick = () => { opId = o.id; from = ''; drawOps(); }; g.appendChild(b); });
+      const o = OP.find(x => x.id === opId);
+      const f = $('#sFrom', el);
+      f.className = 'seg col';
+      f.innerHTML = `<button data-v="" class="${!from ? 'on' : ''}">С первого хода — по репертуару</button>` + o.lines.map((l, i) => `<button data-v="${o.id}:${i}" class="${from === o.id + ':' + i ? 'on' : ''}">После варианта: ${l.name}</button>`).join('');
+      f.querySelectorAll('button').forEach(b => b.onclick = () => { from = b.dataset.v; drawOps(); });
+    }
+    drawOps();
+    el.querySelectorAll('#sElo button').forEach(b => b.onclick = () => { el.querySelectorAll('#sElo button').forEach(x => x.classList.remove('on')); b.classList.add('on'); elo = +b.dataset.v; });
+    $('#sGo', el).onclick = () => { S.sparElo = elo; save(); replace('game', { id: opId, from, elo }); };
+  };
+
+  const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1500, Math.min(1500, cp)))) - 1);
+  function classify(drop) {
+    if (drop < 2) return { k: 'best', t: 'Лучший', s: '' };
+    if (drop < 6) return { k: 'good', t: 'Хороший', s: '' };
+    if (drop < 12) return { k: 'inacc', t: 'Неточность', s: '?!' };
+    if (drop < 22) return { k: 'mist', t: 'Ошибка', s: '?' };
+    return { k: 'blun', t: 'Зевок', s: '??' };
+  }
+
+  VIEWS.game = function (a) {
+    const o = OP.find(x => x.id === a.id);
+    const userColor = o.side;
+    const lines = o.lines.map((l, i) => parseLine(o, i)).filter(L => L.side === userColor);
+    const eng = getEngine();
+    view.className = 'flush';
+    setTitle(o.name);
+    const root = h(`<div class="trainer"><div class="status"><div class="who ${userColor}"></div><div class="grow"><div class="msg"></div><div class="sub"></div></div><div class="chip bk">📖 Теория</div></div></div>`);
+    view.appendChild(root);
+    const status = root.querySelector('.status'), bk = root.querySelector('.bk');
+    const bh = h('<div></div>'); root.appendChild(bh);
+    const board = Board(bh, { orientation: userColor, onMove });
+    const panel = h(`<div class="panel"><div class="moves"></div><div class="comment small"></div>
+      <div class="btns"><button class="btn gray sm" id="gUndo">↶ Вернуть</button><button class="btn gray sm" id="gHint">💡 Подсказка</button><button class="btn gray sm" id="gRes">🏳 Сдаться</button></div></div>`);
+    root.appendChild(panel);
+    const setS = (k, t, sub) => { status.className = 'status ' + (k || ''); status.querySelector('.msg').innerHTML = t; status.querySelector('.sub').innerHTML = sub || ''; };
+    const comment = html => { panel.querySelector('.comment').innerHTML = html; };
+
+    const chess = new Chess();
+    let book = true, over = false, thinking = false, gen = 0;
+    const devs = [];            // отклонения от теории
+    const bookPly = [];         // номера полуходов, сыгранных по теории
+    if (a.from) {
+      const L = lineFromKey(a.from);
+      L.moves.forEach(m => chess.move(m.san));
+      book = false;
+      for (let i = 0; i < L.moves.length; i++) bookPly.push(i);
+    }
+    const startPly = chess.history().length;
+    const sanHist = () => chess.history();
+    function bookNext() {
+      const h0 = sanHist(); const set = {};
+      lines.forEach(L => { if (L.moves.length > h0.length && h0.every((s, i) => L.moves[i].san === s)) { const m = L.moves[h0.length]; (set[m.san] = set[m.san] || []).push(L); } });
+      return set;
+    }
+    function drawMoves() {
+      const mv = panel.querySelector('.moves'); mv.innerHTML = '';
+      chess.history().forEach((s, i) => { if (i % 2 === 0) mv.appendChild(h(`<span class="n">${i / 2 + 1}.</span>`)); mv.appendChild(h(`<span class="${i === chess.history().length - 1 ? 'cur' : ''}">${bookPly.includes(i) ? '📖' : ''}${s}</span>`)); });
+      mv.scrollTop = mv.scrollHeight;
+      bk.textContent = book ? '📖 Теория' : '⚙️ Игра';
+    }
+    function show(anim) {
+      const last = chess.history({ verbose: true }).slice(-1)[0];
+      board.setPosition(chess, last ? [last.from, last.to] : null, anim);
+      drawMoves();
+    }
+    function turnMsg() {
+      if (over) return;
+      if (chess.turn() === userColor) setS('', 'Ваш ход', book ? 'Играйте по своему репертуару' : 'Дебют позади — играйте по плану');
+      else setS('', 'Компьютер думает…', '');
+    }
+    function checkOver() {
+      if (!chess.isGameOver()) return false;
+      over = true; board.interactive = false;
+      let res, t;
+      if (chess.isCheckmate()) { res = chess.turn() === userColor ? 'l' : 'w'; t = res === 'w' ? '🏆 Мат! Вы победили' : 'Мат. Компьютер победил'; }
+      else { res = 'd'; t = 'Ничья' + (chess.isStalemate() ? ' (пат)' : chess.isThreefoldRepetition() ? ' (повторение)' : chess.isInsufficientMaterial() ? ' (мало материала)' : ''); }
+      finish(res, t);
+      return true;
+    }
+    function finish(res, title) {
+      over = true; board.interactive = false;
+      S.spar.n++; S.spar[res]++; S.spar.byOp[o.id] = (S.spar.byOp[o.id] || 0) + 1;
+      const d = day(); d.o++; d.g = (d.g || 0) + 1; d.xp += res === 'w' ? 30 : 20; save();
+      beep(res === 'w' ? 'win' : 'ok');
+      setS(res === 'w' ? 'ok' : res === 'l' ? 'err' : '', title, `Отклонений от теории: ${devs.length}`);
+      panel.querySelector('.btns').innerHTML = '';
+      const b1 = h('<button class="btn">🔍 Разбор партии</button>'); b1.onclick = analyse;
+      const b2 = h('<button class="btn gray">↺ Новая партия</button>'); b2.onclick = () => replace('game', a);
+      panel.querySelector('.btns').append(b1, b2);
+      checkGoal();
+    }
+    function onMove(from, to, promo) {
+      if (over || thinking || chess.turn() !== userColor) return;
+      const cand = book ? bookNext() : null;
+      const mv = chess.move({ from, to, promotion: promo || 'q' });
+      moveSound(mv);
+      const ply = chess.history().length - 1;
+      if (book) {
+        const keys = Object.keys(cand);
+        if (!keys.length) { book = false; comment('Теория закончилась — дальше играйте сами. Вспомните план из раздела «Идеи».'); }
+        else if (cand[mv.san]) { bookPly.push(ply); const L = cand[mv.san][0]; const c = L.moves[ply].comment; comment(`<b>✓ ${mv.san}</b> — по теории (${L.l.name}). ${c || ''}`); }
+        else {
+          book = false; devs.push({ ply, played: mv.san, expected: keys });
+          comment(`<b style="color:var(--red)">Выход из теории:</b> вы сыграли ${mv.san}, а по репертуару — <b>${keys.join(' или ')}</b>. Можно вернуть ход (↶) или продолжить партию.`);
+          setS('err', 'Отклонение от теории', 'По репертуару: ' + keys.join(' / '));
+        }
+      }
+      show();
+      if (checkOver()) return;
+      replyLater();
+    }
+    function replyLater() {
+      const my = ++gen;
+      thinking = true; board.interactive = false;
+      if (!status.classList.contains('err')) turnMsg();
+      setTimeout(async () => {
+        if (my !== gen || over) return;
+        let mv = null;
+        if (book) {
+          const cand = bookNext(); const keys = Object.keys(cand);
+          if (keys.length) { const san = rnd(keys); mv = chess.move(san); bookPly.push(chess.history().length - 1); const c = cand[san][0].moves[chess.history().length - 1].comment; if (c) comment(`<b>${san}</b> ${c}`); }
+          else { book = false; comment('Дебютная теория закончилась. Дальше — самостоятельная игра против компьютера.'); }
+        }
+        if (!mv) {
+          const ok = await eng.whenReady();
+          if (my !== gen || over) return;
+          if (!ok) { setS('err', 'Движок недоступен', 'Партия с компьютером не работает на этом устройстве'); thinking = false; return; }
+          const r = await eng.go({ fen: chess.fen(), movetime: 300 + Math.random() * 500, elo: a.elo });
+          if (my !== gen || over || !r.best || r.best === '(none)') return;
+          mv = chess.move({ from: r.best.slice(0, 2), to: r.best.slice(2, 4), promotion: r.best[4] });
+        }
+        moveSound(mv); show(true);
+        thinking = false;
+        if (checkOver()) return;
+        board.interactive = true; turnMsg();
+      }, book ? 450 : 50);
+    }
+    $('#gUndo', panel).onclick = () => {
+      if (over) return;
+      gen++; thinking = false; eng.stop();
+      const n = chess.history().length;
+      if (n <= startPly) return;
+      let k = chess.turn() === userColor ? 2 : 1; if (n - k < startPly) k = n - startPly;
+      for (let i = 0; i < k; i++) { chess.undo(); const p = chess.history().length; const bi = bookPly.indexOf(p); if (bi >= 0) bookPly.splice(bi, 1); }
+      // если вернулись до отклонения — снова в теории
+      const d = devs[devs.length - 1];
+      if (d && chess.history().length <= d.ply) { devs.pop(); book = !a.from; }
+      show(); comment(''); board.interactive = chess.turn() === userColor;
+      if (chess.turn() !== userColor) replyLater(); else turnMsg();
+    };
+    $('#gHint', panel).onclick = async () => {
+      if (over || thinking || chess.turn() !== userColor) return;
+      if (book) { const keys = Object.keys(bookNext()); if (keys.length) { const t = new Chess(chess.fen()); const m = t.move(keys[0]); board.clearMarks(); board.arrow(m.from, m.to, 'green'); comment('По теории: <b>' + keys.join(' / ') + '</b>'); return; } }
+      const ok = await eng.whenReady(); if (!ok) { toast('Движок недоступен'); return; }
+      comment('Думаю…');
+      const r = await eng.go({ fen: chess.fen(), depth: 12, elo: null });
+      if (!r.best) return;
+      board.clearMarks(); board.arrow(r.best.slice(0, 2), r.best.slice(2, 4), 'green');
+      const t = new Chess(chess.fen()); const m = t.move({ from: r.best.slice(0, 2), to: r.best.slice(2, 4), promotion: r.best[4] });
+      comment(`Совет движка: <b>${m.san}</b>`);
+    };
+    $('#gRes', panel).onclick = () => { if (over) return; gen++; eng.stop(); finish('l', 'Вы сдались'); };
+
+    async function analyse() {
+      const ok = await eng.whenReady();
+      if (!ok) { toast('Движок недоступен'); return; }
+      const hist = chess.history({ verbose: true });
+      const fens = [new Chess().fen()]; const c = new Chess(); hist.forEach(m => { c.move(m.san); fens.push(c.fen()); });
+      setS('', 'Разбор партии…', '0%');
+      panel.innerHTML = '<div class="bar"><i id="apb" style="width:0%"></i></div>';
+      const ev = [];
+      for (let i = 0; i < fens.length; i++) {
+        const g = new Chess(fens[i]);
+        if (g.isCheckmate()) ev.push({ score: -10000, best: null });
+        else if (g.isGameOver()) ev.push({ score: 0, best: null });
+        else ev.push(await eng.go({ fen: fens[i], depth: 11, elo: null }));
+        const pb = $('#apb'); if (pb) pb.style.width = Math.round((i + 1) / fens.length * 100) + '%';
+        status.querySelector('.sub').textContent = Math.round((i + 1) / fens.length * 100) + '%';
+      }
+      const rows = []; const counts = { best: 0, good: 0, inacc: 0, mist: 0, blun: 0 }; let accSum = 0, accN = 0;
+      hist.forEach((m, i) => {
+        if (m.color !== userColor) return;
+        if (bookPly.includes(i)) { rows.push({ i, m, cls: { k: 'book', t: 'Теория', s: '' } }); return; }
+        const before = winPct(ev[i].score), after = winPct(-ev[i + 1].score);
+        const drop = Math.max(0, before - after);
+        const cl = classify(drop); counts[cl.k]++;
+        accSum += Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669)); accN++;
+        rows.push({ i, m, cls: cl, best: ev[i].best, drop });
+      });
+      const acc = accN ? Math.round(accSum / accN) : 100;
+      setS('', `Точность: ${acc}%`, `${o.name} · отклонений от теории: ${devs.length}`);
+      panel.innerHTML = `<div class="grid2" style="grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:10px">
+        <div class="stat"><b class="c-best">${counts.best}</b><span>Лучший</span></div><div class="stat"><b class="c-good">${counts.good}</b><span>Хороший</span></div>
+        <div class="stat"><b class="c-inacc">${counts.inacc}</b><span>Неточн.</span></div><div class="stat"><b class="c-mist">${counts.mist}</b><span>Ошибка</span></div><div class="stat"><b class="c-blun">${counts.blun}</b><span>Зевок</span></div></div>
+        ${devs.length ? `<div class="comment small"><b>Дебют:</b> ${devs.map(d => `ход ${Math.floor(d.ply / 2) + 1}${d.ply % 2 ? '…' : '.'} ${d.played} вместо ${d.expected.join('/')}`).join('; ')}. Повторите вариант в тренировке.</div>` : '<div class="comment small"><b>Дебют:</b> сыгран по теории ✓</div>'}
+        <div id="arows"></div><div class="btns" style="margin-top:8px"></div>`;
+      const ar = $('#arows', panel);
+      rows.filter(r => ['inacc', 'mist', 'blun'].includes(r.cls.k)).forEach(r => {
+        const g = new Chess(fens[r.i]); let bs = '';
+        if (r.best) { try { bs = g.move({ from: r.best.slice(0, 2), to: r.best.slice(2, 4), promotion: r.best[4] }).san; } catch (e) {} }
+        const it = h(`<div class="list-item an ${r.cls.k}"><div class="grow"><div class="card-title" style="font-size:15px">${Math.floor(r.i / 2) + 1}${r.i % 2 ? '…' : '.'} ${r.m.san}${r.cls.s} <span class="badge">${r.cls.t}</span></div>
+          <div class="card-sub">Лучше: <b>${bs || '—'}</b> · потеря ${Math.round(r.drop)}% шансов</div></div><span class="chev">›</span></div>`);
+        it.onclick = () => {
+          const pos = new Chess(fens[r.i]); board.setPosition(pos, null); board.arrow(r.m.from, r.m.to);
+          if (r.best) board.arrow(r.best.slice(0, 2), r.best.slice(2, 4), 'green');
+          view.scrollTop = 0;
+          setS('', `${Math.floor(r.i / 2) + 1}${r.i % 2 ? '…' : '.'} ${r.m.san}${r.cls.s}`, `Оранжевая стрелка — ваш ход, зелёная — лучший: ${bs}`);
+        };
+        ar.appendChild(it);
+      });
+      if (!ar.children.length) ar.appendChild(h('<div class="comment">Ни одной ошибки — отличная партия! 🎉</div>'));
+      const bt = panel.querySelector('.btns');
+      const b1 = h('<button class="btn">↺ Новая партия</button>'); b1.onclick = () => replace('game', a);
+      const b2 = h('<button class="btn gray">К дебюту</button>'); b2.onclick = () => replace('opening', { id: o.id });
+      bt.append(b1, b2);
+      const fin = new Chess(fens[fens.length - 1]); board.setPosition(fin, hist.length ? [hist[hist.length - 1].from, hist[hist.length - 1].to] : null);
+    }
+    cleanup = () => { gen++; over = true; eng.stop(); };
+    show();
+    board.interactive = chess.turn() === userColor;
+    if (chess.turn() !== userColor) replyLater(); else turnMsg();
+    eng.whenReady();
+  };
+
   // ---------- Тактика ----------
   VIEWS.tactics = function () {
     setTitle('Тактика');
@@ -770,7 +1180,10 @@
       <h3>Активность · 12 недель</h3><div class="card"><div class="heat" id="heat"></div>
         <div class="row small dim" style="margin-top:8px;justify-content:flex-end;gap:4px">меньше <i style="width:10px;height:10px;border-radius:2px;background:#2b2926;display:inline-block"></i><i style="width:10px;height:10px;border-radius:2px;background:#3e5a2a;display:inline-block"></i><i style="width:10px;height:10px;border-radius:2px;background:#81b64c;display:inline-block"></i><i style="width:10px;height:10px;border-radius:2px;background:#a8e06c;display:inline-block"></i> больше</div></div>
       <h3>Темы: точность</h3><div class="card" id="th"></div>
-      <h3>Дебюты</h3><div class="card" id="opp"></div>
+      <h3>Дебюты: курс</h3><div class="card" id="opp"></div>
+      <h3>Практика</h3><div class="card"><div class="grid2" style="gap:6px">
+        <div>Партий с компьютером: <b>${S.spar.n}</b></div><div>Победы/ничьи/пор.: <b>${S.spar.w}/${S.spar.d}/${S.spar.l}</b></div>
+        <div>Ошибок разобрано: <b>${Object.values(S.mist).filter(x => x === 1).length}/${Object.values(MIST).reduce((t, a) => t + a.length, 0)}</b></div><div>Задач из дебютов: <b>${P.filter(p => p.op && S.solved[p.id] === 1).length}</b></div></div></div>
     </div>`);
     view.appendChild(el);
     // график
@@ -812,8 +1225,8 @@
     }
     const opp = $('#opp', el);
     OP.forEach(o => {
-      const n = o.lines.length, l = o.lines.filter((x, i) => lineState(o.id + ':' + i).box >= 3).length, s = o.lines.filter((x, i) => lineState(o.id + ':' + i).reps > 0).length;
-      opp.appendChild(h(`<div class="theme-row"><span class="name">${o.name}</span><div class="bar grow"><i style="width:${(l / n) * 100}%"></i></div><span class="small muted" style="width:62px;text-align:right">${l}/${n}${s > l ? ' (' + s + ')' : ''}</span></div>`));
+      const cp = courseProgress(o), pc = Math.round(cp.pct * 100);
+      opp.appendChild(h(`<div class="theme-row"><span class="name">${o.name}</span><div class="bar grow"><i style="width:${pc}%"></i></div><span class="small muted" style="width:62px;text-align:right">${pc}%</span></div>`));
     });
   };
 
@@ -828,7 +1241,7 @@
       <div class="opt-label">Звук</div>${seg('sSnd', [[1, 'Вкл'], [0, 'Выкл']], S.sound ? 1 : 0)}
       <button class="btn" id="sOk" style="margin-top:16px">Готово</button>
       <button class="btn gray sm" id="sReset">Сбросить прогресс</button>
-      <p class="small dim" style="text-align:center">Задачи: база Lichess (CC0). Фигуры: cburnett (CC BY-SA 3.0). Правила: chess.js (BSD-2).</p>`);
+      <p class="small dim" style="text-align:center">Задачи: база Lichess (CC0). Фигуры: cburnett (CC BY-SA 3.0). Правила: chess.js (BSD-2). Движок: Stockfish 19 (GPLv3).</p>`);
     const bind = (id, fn) => m.querySelectorAll('#' + id + ' button').forEach(b => b.onclick = () => { m.querySelectorAll('#' + id + ' button').forEach(x => x.classList.remove('on')); b.classList.add('on'); fn(b.dataset.v); save(); });
     bind('sLvl', v => { S.level = +v; S.daily = {}; });
     bind('sGp', v => { S.goal.p = +v; });
@@ -837,7 +1250,7 @@
     bind('sSnd', v => { S.sound = v === '1'; });
     m.querySelector('#sOk').onclick = () => { closeModal(); render(); };
     m.querySelector('#sReset').onclick = () => {
-      if (confirm('Удалить весь прогресс? Это нельзя отменить.')) { localStorage.removeItem(KEY); S = JSON.parse(JSON.stringify(DEF)); save(); closeModal(); tab('home'); onboard(); }
+      if (confirm('Удалить весь прогресс? Это нельзя отменить.')) { localStorage.removeItem(KEY); S = fresh(); save(); closeModal(); tab('home'); onboard(); }
     };
   }
   function onboard() {
