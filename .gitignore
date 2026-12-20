@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+android/app/src/main/assets/
+node_modules/
+*.iml
+.idea/
+android/keystore/
+android/keystore.properties
