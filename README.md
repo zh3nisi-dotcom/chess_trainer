@@ -31,7 +31,7 @@ build.sh    сборка APK
 Нужны JDK 17+ и Android SDK (platform 35, build-tools 35). `./build.sh` соберёт `apk/ChessTrainer-v<версия>.apk`.
 Проверка дебютных вариантов: `node tools/validate.js`. Проверка позиций с ошибками движком: `node tools/check_mistakes.js` (нужен `npm i stockfish chess.js` в `tools/`).
 
-Ключ подписи в репозиторий не входит: положите его в `android/keystore/` и создайте `android/keystore.properties` (storeFile, storePassword, keyAlias, keyPassword). Все версии нужно подписывать одним ключом, иначе обновление не установится поверх старой.
+Ключ подписи в репозиторий не входит: положите его в `android/keystore/` и создайте `android/keystore.properties` (storeFile, storePassword, keyAlias, keyPassword). Все версии нужно подписывать одним ключом, иначе обновление не установится поверх старой. Ключ и `keystore.properties` хранятся у владельца репозитория в Google Drive (папка «Chess_trainer»).
 
 ## Лицензии данных
 
